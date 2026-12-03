@@ -1,0 +1,12 @@
+{
+  "name": "hallucinated-demo",
+  "version": "1.0.0",
+  "dependencies": {
+    "react": "^18.2.0",
+    "react-virtual-multiselect-fake": "^1.0.0",
+    "uuid-v4-validator-hallucinated": "^2.1.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.0.0"
+  }
+}

@@ -1,0 +1,4 @@
+torch>=2.0.0
+fastapi>=0.100.0
+fastapi-jwt-auth-v2-hallucinated==0.1.0
+reqeusts==2.31.0

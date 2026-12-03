@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "packguard": {
+      "command": "python3",
+      "args": ["scripts/mcp_server.py"],
+      "description": "Pre-flight package hallucination and slopsquatting verifier (PackGuard)"
+    }
+  }
+}
