@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# PackGuard - Pre-flight package hallucination and slopsquatting verifier
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+exec python3 "$DIR/scripts/packguard.py" "$@"

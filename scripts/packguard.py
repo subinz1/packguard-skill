@@ -1,0 +1,569 @@
+#!/usr/bin/env python3
+"""
+PackGuard - Pre-flight package hallucination and slopsquatting registry verifier.
+Audits npm and PyPI dependencies in AI-generated code before installation or execution.
+"""
+
+import os
+import sys
+import json
+import re
+import time
+import urllib.request
+import urllib.error
+import argparse
+from pathlib import Path
+from typing import Dict, List, Set, Tuple, Optional, Any
+
+# Python Standard Library Modules (Python 3.8 - 3.13)
+PYTHON_STDLIB = {
+    'abc', 'aifc', 'argparse', 'array', 'ast', 'asynchat', 'asyncio', 'asyncore',
+    'atexit', 'audioop', 'base64', 'bdb', 'binascii', 'binhex', 'bisect', 'builtins',
+    'bz2', 'cProfile', 'calendar', 'cgi', 'cgitb', 'chunk', 'cmath', 'cmd', 'code',
+    'codecs', 'codeop', 'collections', 'colorsys', 'compileall', 'concurrent',
+    'configparser', 'contextlib', 'contextvars', 'copy', 'copyreg', 'crypt', 'csv',
+    'ctypes', 'curses', 'dataclasses', 'datetime', 'dbm', 'decimal', 'difflib', 'dis',
+    'distutils', 'doctest', 'email', 'encodings', 'ensurepip', 'enum', 'errno',
+    'faulthandler', 'fcntl', 'filecmp', 'fileinput', 'fnmatch', 'fractions', 'ftplib',
+    'functools', 'gc', 'getopt', 'getpass', 'gettext', 'glob', 'grp', 'gzip', 'hashlib',
+    'heapq', 'hmac', 'html', 'http', 'idlelib', 'imaplib', 'imghdr', 'imp', 'importlib',
+    'inspect', 'io', 'ipaddress', 'itertools', 'json', 'keyword', 'lib2to3', 'linecache',
+    'locale', 'logging', 'lzma', 'mailbox', 'mailcap', 'marshal', 'math', 'mimetypes',
+    'mmap', 'modulefinder', 'msilib', 'msvcrt', 'multiprocessing', 'netrc', 'nis',
+    'nntplib', 'numbers', 'operator', 'optparse', 'os', 'ossaudiodev', 'parser',
+    'pathlib', 'pdb', 'pickle', 'pickletools', 'pipes', 'pkgutil', 'platform', 'plistlib',
+    'poplib', 'posix', 'posixpath', 'pprint', 'profile', 'pstats', 'pty', 'pwd', 'py_compile',
+    'pyclbr', 'pydoc', 'queue', 'quopri', 'random', 're', 'readline', 'reprlib',
+    'resource', 'rlcompleter', 'runpy', 'sched', 'secrets', 'select', 'selectors',
+    'shelve', 'shlex', 'shutil', 'signal', 'site', 'smtpd', 'smtplib', 'sndhdr',
+    'socket', 'socketserver', 'spwd', 'sqlite3', 'ssl', 'stat', 'statistics', 'string',
+    'stringprep', 'struct', 'subprocess', 'sunau', 'symbol', 'symtable', 'sys',
+    'sysconfig', 'syslog', 'tabnanny', 'tarfile', 'telnetlib', 'tempfile', 'termios',
+    'test', 'textwrap', 'threading', 'time', 'timeit', 'tkinter', 'token', 'tokenize',
+    'tomllib', 'trace', 'traceback', 'tracemalloc', 'tty', 'turtle', 'turtledemo',
+    'types', 'typing', 'unicodedata', 'unittest', 'urllib', 'uu', 'uuid', 'venv',
+    'warnings', 'wave', 'weakref', 'webbrowser', 'winreg', 'winsound', 'wsgiref',
+    'xdrlib', 'xml', 'xmlrpc', 'zipapp', 'zipfile', 'zipimport', 'zlib', 'zoneinfo'
+}
+
+# Node.js Built-in Modules
+NODE_STDLIB = {
+    'assert', 'async_hooks', 'buffer', 'child_process', 'cluster', 'console',
+    'constants', 'crypto', 'dgram', 'diagnostics_channel', 'dns', 'domain', 'events',
+    'fs', 'fs/promises', 'http', 'http2', 'https', 'inspector', 'module', 'net',
+    'os', 'path', 'path/posix', 'path/win32', 'perf_hooks', 'process', 'punycode',
+    'querystring', 'readline', 'repl', 'stream', 'stream/promises', 'stream/consumers',
+    'stream/web', 'string_decoder', 'test', 'timers', 'timers/promises', 'tls',
+    'trace_events', 'tty', 'url', 'util', 'util/types', 'v8', 'vm', 'wasi', 'worker_threads',
+    'zlib'
+}
+
+# Top popular packages for offline check and typosquatting detection
+POPULAR_PYPI = {
+    'requests', 'numpy', 'pandas', 'torch', 'scipy', 'matplotlib', 'urllib3',
+    'six', 'setuptools', 'pytest', 'wheel', 'boto3', 'botocore', 'pip', 'pyyaml',
+    'certifi', 'python-dateutil', 'pydantic', 'typing-extensions', 'idna', 'charset-normalizer',
+    's3transfer', 'click', 'packaging', 'tqdm', 'rsa', 'jmespath', 'importlib-metadata',
+    'attrs', 'zipp', 'protobuf', 'pillow', 'fastapi', 'uvicorn', 'jinja2', 'colorama',
+    'markupsafe', 'scikit-learn', 'pluggy', 'iniconfig', 'cryptography', 'cffi',
+    'pycparser', 'google-api-core', 'psutil', 'pytz', 'pyasn1', 'aiohttp', 'yarl',
+    'multidict', 'frozenlist', 'aiosignal', 'async-timeout', 'websockets', 'starlette',
+    'httpx', 'sqlalchemy', 'alembic', 'celery', 'redis', 'flask', 'django', 'rich',
+    'transformers', 'accelerate', 'datasets', 'openai', 'anthropic', 'langchain',
+    'einops', 'safetensors', 'tokenizers', 'huggingface-hub', 'peft', 'bitsandbytes'
+}
+
+POPULAR_NPM = {
+    'react', 'react-dom', 'lodash', 'chalk', 'express', 'tslib', 'commander',
+    'debug', 'axios', 'moment', 'async', 'dotenv', 'webpack', 'typescript', 'rxjs',
+    'next', 'vue', 'prop-types', 'uuid', 'bluebird', 'fs-extra', 'glob', 'minimist',
+    'yargs', 'semver', 'winston', 'core-js', 'body-parser', 'mkdirp', 'inquirer',
+    'styled-components', 'cors', 'nodemon', 'mongoose', 'socket.io', 'prettier',
+    'eslint', 'babel-core', 'colors', 'rimraf', 'classnames', 'zone.js', 'zone',
+    'zod', 'tailwind-merge', 'clsx', 'lucide-react', 'radix-ui', '@tanstack/react-query',
+    '@types/node', '@types/react', '@types/react-dom', 'postcss', 'tailwindcss',
+    'vite', 'vitest', 'jest', 'esbuild', 'rollup', 'turbo', 'remix', 'zustand'
+}
+
+def levenshtein_distance(s1: str, s2: str) -> int:
+    """Compute standard Levenshtein distance between two strings."""
+    if len(s1) < len(s2):
+        return levenshtein_distance(s2, s1)
+    if len(s2) == 0:
+        return len(s1)
+    previous_row = range(len(s2) + 1)
+    for i, c1 in enumerate(s1):
+        current_row = [i + 1]
+        for j, c2 in enumerate(s2):
+            insertions = previous_row[j + 1] + 1
+            deletions = current_row[j] + 1
+            substitutions = previous_row[j] + (c1 != c2)
+            current_row.append(min(insertions, deletions, substitutions))
+        previous_row = current_row
+    return previous_row[-1]
+
+class CacheManager:
+    """Fast file-based cache in ~/.cache/packguard/ with 24h TTL."""
+    def __init__(self, ttl_seconds: int = 86400):
+        self.cache_dir = Path.home() / '.cache' / 'packguard'
+        self.ttl = ttl_seconds
+        try:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+
+    def get(self, key: str) -> Optional[dict]:
+        safe_key = re.sub(r'[^a-zA-Z0-9_\-\.]', '_', key)
+        path = self.cache_dir / f"{safe_key}.json"
+        if not path.exists():
+            return None
+        try:
+            with open(path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            if time.time() - data.get('_cached_at', 0) < self.ttl:
+                return data.get('payload')
+        except Exception:
+            pass
+        return None
+
+    def set(self, key: str, payload: dict):
+        safe_key = re.sub(r'[^a-zA-Z0-9_\-\.]', '_', key)
+        path = self.cache_dir / f"{safe_key}.json"
+        try:
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump({'_cached_at': time.time(), 'payload': payload}, f)
+        except Exception:
+            pass
+
+cache = CacheManager()
+
+def find_typosquat_candidate(name: str, popular_set: Set[str]) -> Optional[str]:
+    """Flag if name is suspiciously close (Levenshtein 1 or 2) to a popular package."""
+    name_lower = name.lower()
+    if name_lower in popular_set:
+        return None
+    for popular in popular_set:
+        if len(popular) >= 4 and abs(len(name_lower) - len(popular)) <= 2:
+            dist = levenshtein_distance(name_lower, popular)
+            if 0 < dist <= 2:
+                return popular
+    return None
+
+def verify_npm(package_name: str, offline: bool = False) -> Dict[str, Any]:
+    """Verify package existence against official npm registry."""
+    full_name = package_name.strip()
+
+    if full_name in NODE_STDLIB:
+        return {'status': 'STDLIB', 'exists': True, 'ecosystem': 'npm', 'details': 'Node.js runtime built-in'}
+
+    typo = find_typosquat_candidate(full_name, POPULAR_NPM)
+
+    cached = cache.get(f"npm_{full_name}")
+    if cached:
+        res = cached.copy()
+        if typo:
+            res['typosquat_target'] = typo
+        return res
+
+    if offline:
+        exists = full_name.lower() in POPULAR_NPM
+        return {
+            'status': 'VERIFIED' if exists else 'UNKNOWN_OFFLINE',
+            'exists': exists,
+            'ecosystem': 'npm',
+            'details': 'Local catalog check' if exists else 'Offline check',
+            'typosquat_target': typo
+        }
+
+    import urllib.parse
+    url = f"https://registry.npmjs.org/{urllib.parse.quote(full_name, safe='@')}"
+    req = urllib.request.Request(url, headers={'User-Agent': 'PackGuard-Skill/1.0', 'Accept': 'application/json'})
+
+    try:
+        with urllib.request.urlopen(req, timeout=3.0) as resp:
+            if resp.status == 200:
+                data = json.loads(resp.read().decode('utf-8'))
+                versions = data.get('versions', {})
+                res = {
+                    'status': 'VERIFIED',
+                    'exists': True,
+                    'ecosystem': 'npm',
+                    'latest_version': data.get('dist-tags', {}).get('latest', 'unknown'),
+                    'total_versions': len(versions),
+                    'typosquat_target': typo
+                }
+                cache.set(f"npm_{full_name}", res)
+                return res
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            res = {
+                'status': 'HALLUCINATED',
+                'exists': False,
+                'ecosystem': 'npm',
+                'details': '404 Not Found on registry.npmjs.org',
+                'typosquat_target': typo
+            }
+            cache.set(f"npm_{full_name}", res)
+            return res
+    except Exception:
+        pass
+
+    exists = full_name.lower() in POPULAR_NPM
+    return {
+        'status': 'VERIFIED' if exists else 'TIMEOUT',
+        'exists': exists,
+        'ecosystem': 'npm',
+        'details': 'Popular catalog fallback' if exists else 'Network timeout',
+        'typosquat_target': typo
+    }
+def verify_pypi(package_name: str, offline: bool = False) -> Dict[str, Any]:
+    """Verify package existence against official PyPI registry."""
+    clean_name = re.split(r'[=><~!]', package_name)[0].strip()
+    norm_name = re.sub(r'[-_.]+', '-', clean_name).lower()
+
+    if norm_name in PYTHON_STDLIB or clean_name in PYTHON_STDLIB:
+        return {'status': 'STDLIB', 'exists': True, 'ecosystem': 'pypi', 'details': 'Python Standard Library module'}
+
+    typo = find_typosquat_candidate(norm_name, POPULAR_PYPI)
+
+    cached = cache.get(f"pypi_{norm_name}")
+    if cached:
+        res = cached.copy()
+        if typo:
+            res['typosquat_target'] = typo
+        return res
+
+    if offline:
+        exists = norm_name in POPULAR_PYPI or clean_name.lower() in POPULAR_PYPI
+        return {
+            'status': 'VERIFIED' if exists else 'UNKNOWN_OFFLINE',
+            'exists': exists,
+            'ecosystem': 'pypi',
+            'details': 'Local catalog check' if exists else 'Offline check',
+            'typosquat_target': typo
+        }
+
+    url = f"https://pypi.org/pypi/{norm_name}/json"
+    req = urllib.request.Request(url, headers={'User-Agent': 'PackGuard-Skill/1.0', 'Accept': 'application/json'})
+
+    try:
+        with urllib.request.urlopen(req, timeout=3.0) as resp:
+            if resp.status == 200:
+                data = json.loads(resp.read().decode('utf-8'))
+                info = data.get('info', {})
+                res = {
+                    'status': 'VERIFIED',
+                    'exists': True,
+                    'ecosystem': 'pypi',
+                    'version': info.get('version', 'unknown'),
+                    'summary': (info.get('summary') or '')[:80],
+                    'typosquat_target': typo
+                }
+                cache.set(f"pypi_{norm_name}", res)
+                return res
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            res = {
+                'status': 'HALLUCINATED',
+                'exists': False,
+                'ecosystem': 'pypi',
+                'details': '404 Not Found on pypi.org',
+                'typosquat_target': typo
+            }
+            cache.set(f"pypi_{norm_name}", res)
+            return res
+    except Exception:
+        pass
+
+    exists = norm_name in POPULAR_PYPI or clean_name.lower() in POPULAR_PYPI
+    return {
+        'status': 'VERIFIED' if exists else 'TIMEOUT',
+        'exists': exists,
+        'ecosystem': 'pypi',
+        'details': 'Popular catalog fallback' if exists else 'Network timeout',
+        'typosquat_target': typo
+    }
+
+def parse_package_json(filepath: Path) -> List[Tuple[str, str, str]]:
+    """Extract dependencies from package.json -> list of (package, version, dep_type)."""
+    deps = []
+    try:
+        with open(filepath, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        for dtype in ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']:
+            group = data.get(dtype, {})
+            if isinstance(group, dict):
+                for pkg, ver in group.items():
+                    deps.append((pkg, ver, dtype))
+    except Exception:
+        pass
+    return deps
+
+def parse_requirements_txt(filepath: Path) -> List[Tuple[str, str, str]]:
+    """Extract packages from requirements.txt -> list of (package, specifier, filename)."""
+    deps = []
+    try:
+        with open(filepath, 'r', encoding='utf-8') as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith('#') or line.startswith('-'):
+                    continue
+                match = re.match(r'^([a-zA-Z0-9_\-\.]+)(.*)$', line)
+                if match:
+                    pkg, ver = match.group(1), match.group(2).strip()
+                    deps.append((pkg, ver, filepath.name))
+    except Exception:
+        pass
+    return deps
+
+def parse_pyproject_toml(filepath: Path) -> List[Tuple[str, str, str]]:
+    """Extract packages from pyproject.toml."""
+    deps = []
+    try:
+        with open(filepath, 'r', encoding='utf-8') as f:
+            content = f.read()
+        in_deps = False
+        for line in content.splitlines():
+            line = line.strip()
+            if 'dependencies' in line and '=' in line:
+                in_deps = True
+                continue
+            if in_deps:
+                if line.startswith(']'):
+                    in_deps = False
+                else:
+                    m = re.match(r'["\']([a-zA-Z0-9_\-\.]+)(.*)["\']', line)
+                    if m:
+                        deps.append((m.group(1), m.group(2), 'pyproject.toml'))
+    except Exception:
+        pass
+    return deps
+
+def scan_source_code_imports(filepath: Path) -> List[Tuple[str, str, int]]:
+    """Scan code files for external imports -> list of (pkg, ecosystem, lineno)."""
+    imports = []
+    ext = filepath.suffix.lower()
+    try:
+        with open(filepath, 'r', encoding='utf-8') as f:
+            lines = f.readlines()
+    except Exception:
+        return []
+
+    if ext in ['.py']:
+        for i, line in enumerate(lines, 1):
+            m1 = re.match(r'^\s*import\s+([a-zA-Z0-9_\.]+)', line)
+            m2 = re.match(r'^\s*from\s+([a-zA-Z0-9_\.]+)\s+import', line)
+            pkg = None
+            if m1:
+                pkg = m1.group(1).split('.')[0]
+            elif m2:
+                pkg = m2.group(1).split('.')[0]
+            if pkg and pkg not in PYTHON_STDLIB:
+                imports.append((pkg, 'pypi', i))
+    elif ext in ['.js', '.jsx', '.ts', '.tsx', '.mjs']:
+        for i, line in enumerate(lines, 1):
+            m1 = re.search(r'''(?:import\s+.*?\s+from|require)\s*\(?['"](@?[a-zA-Z0-9_\-\.\/]+)['"]''', line)
+            if m1:
+                spec = m1.group(1)
+                if not spec.startswith('.'):
+                    pkg = spec.split('/')[0] if not spec.startswith('@') else '/'.join(spec.split('/')[:2])
+                    if pkg not in NODE_STDLIB:
+                        imports.append((pkg, 'npm', i))
+    return imports
+
+class Style:
+    RESET = '\033[0m'
+    BOLD = '\033[1m'
+    RED = '\033[31m'
+    GREEN = '\033[32m'
+    YELLOW = '\033[33m'
+    CYAN = '\033[36m'
+    GRAY = '\033[90m'
+
+def color(text: str, *styles: str, enabled: bool = True) -> str:
+    if not enabled:
+        return text
+    return "".join(styles) + text + Style.RESET
+
+def audit_directory(root_dir: str, offline: bool = False, scan_code: bool = True) -> Dict[str, Any]:
+    """Audit all manifests and code imports in target directory."""
+    root = Path(root_dir)
+    findings = []
+    verified_count = 0
+    hallucinated_count = 0
+    typosquat_count = 0
+
+    checked_pkgs = set()
+
+    def process_pkg(pkg_name: str, eco: str, source_file: str, lineno: Optional[int] = None):
+        key = f"{eco}:{pkg_name}"
+        if key in checked_pkgs:
+            return
+        checked_pkgs.add(key)
+
+        res = verify_npm(pkg_name, offline) if eco == 'npm' else verify_pypi(pkg_name, offline)
+
+        item = {
+            'package': pkg_name,
+            'ecosystem': eco,
+            'status': res.get('status'),
+            'source': source_file,
+            'line': lineno,
+            'typosquat_target': res.get('typosquat_target'),
+            'details': res.get('details') or res.get('summary') or ''
+        }
+        findings.append(item)
+
+    # 1. Scan package.json
+    for pjson in root.glob('**/package.json'):
+        if 'node_modules' in pjson.parts or '.git' in pjson.parts: continue
+        for pkg, ver, dtype in parse_package_json(pjson):
+            process_pkg(pkg, 'npm', str(pjson.relative_to(root)))
+
+    # 2. Scan requirements.txt
+    for req in root.glob('**/requirements*.txt'):
+        if '.venv' in req.parts or 'venv' in req.parts or '.git' in req.parts: continue
+        for pkg, ver, src in parse_requirements_txt(req):
+            process_pkg(pkg, 'pypi', str(req.relative_to(root)))
+
+    # 3. Scan pyproject.toml
+    for pyproj in root.glob('**/pyproject.toml'):
+        if '.git' in pyproj.parts: continue
+        for pkg, ver, src in parse_pyproject_toml(pyproj):
+            process_pkg(pkg, 'pypi', str(pyproj.relative_to(root)))
+
+    # 4. Scan source code imports if requested
+    if scan_code:
+        for ext in ['*.py', '*.ts', '*.tsx', '*.js', '*.jsx']:
+            for src_file in root.glob(f'**/{ext}'):
+                if any(x in src_file.parts for x in ['node_modules', '.git', '.venv', 'venv', 'dist', 'out']):
+                    continue
+                for pkg, eco, line in scan_source_code_imports(src_file):
+                    process_pkg(pkg, eco, str(src_file.relative_to(root)), line)
+
+    for f in findings:
+        st = f['status']
+        if st in ['VERIFIED', 'STDLIB']:
+            verified_count += 1
+        elif st == 'HALLUCINATED':
+            hallucinated_count += 1
+        if f.get('typosquat_target'):
+            typosquat_count += 1
+
+    return {
+        'root': str(root.resolve()),
+        'total_dependencies': len(findings),
+        'verified': verified_count,
+        'hallucinated': hallucinated_count,
+        'typosquats': typosquat_count,
+        'findings': findings,
+        'passed': hallucinated_count == 0 and typosquat_count == 0
+    }
+
+def print_audit_report(result: Dict[str, Any], use_color: bool = True):
+    passed = result['passed']
+    status_str = color("PASSED", Style.BOLD, Style.GREEN, enabled=use_color) if passed else color("FAILED", Style.BOLD, Style.RED, enabled=use_color)
+
+    print("\n" + "=" * 70)
+    print(f"📦 PackGuard Pre-Flight Registry Audit : {status_str}")
+    print(f"   Target: {result['root']}")
+    print(f"   Packages: {result['total_dependencies']} total | {result['verified']} verified | {result['hallucinated']} hallucinated | {result['typosquats']} typosquat risks")
+    print("=" * 70 + "\n")
+
+    if not result['findings']:
+        print(color("No dependencies or package manifests detected.", Style.GRAY, enabled=use_color))
+        return
+
+    for item in result['findings']:
+        st = item['status']
+        pkg = item['package']
+        eco = item['ecosystem']
+        src = item['source']
+        line_info = f":{item['line']}" if item.get('line') else ""
+
+        if st == 'HALLUCINATED':
+            tag = color("🚨 HALLUCINATED", Style.BOLD, Style.RED, enabled=use_color)
+            detail = color("Does not exist on official registry (Potential AI Slop)", Style.RED, enabled=use_color)
+        elif item.get('typosquat_target'):
+            tag = color("⚠️  TYPOSQUAT ", Style.BOLD, Style.YELLOW, enabled=use_color)
+            detail = color(f"Suspiciously close to popular package '{item['typosquat_target']}'", Style.YELLOW, enabled=use_color)
+        elif st == 'STDLIB':
+            tag = color("📘 STDLIB     ", Style.BOLD, Style.CYAN, enabled=use_color)
+            detail = color("Standard runtime library", Style.GRAY, enabled=use_color)
+        else:
+            tag = color("✅ VERIFIED   ", Style.BOLD, Style.GREEN, enabled=use_color)
+            detail = color(item.get('details') or 'Available on registry', Style.GRAY, enabled=use_color)
+
+        print(f"  {tag}  [{eco}] {pkg:<25} ({src}{line_info})")
+        if st == 'HALLUCINATED' or item.get('typosquat_target'):
+            print(f"      └─ {detail}")
+    print()
+
+def install_hook():
+    hook_dir = Path('.git') / 'hooks'
+    if not hook_dir.exists():
+        print("❌ Error: Not inside a git repository root.")
+        sys.exit(1)
+    hook_path = hook_dir / 'pre-commit'
+    hook_script = """#!/bin/sh
+# PackGuard Pre-commit Hook: Verify dependencies before committing
+echo "📦 PackGuard: Checking for package hallucinations & typosquats..."
+packguard audit --offline
+if [ $? -ne 0 ]; then
+  echo "\\n❌ PackGuard: Hallucinated or risky dependencies detected. Check manifests."
+  exit 1
+fi
+"""
+    with open(hook_path, 'w', encoding='utf-8') as f:
+        f.write(hook_script)
+    os.chmod(hook_path, 0o755)
+    print(f"✅ PackGuard: Successfully installed git pre-commit hook to '{hook_path}'")
+
+def main():
+    parser = argparse.ArgumentParser(description="PackGuard - Pre-flight package hallucination and slopsquatting verifier")
+    subparsers = parser.add_subparsers(dest="command")
+
+    audit_parser = subparsers.add_parser("audit", help="Audit directory manifests and imports")
+    audit_parser.add_argument("path", nargs="?", default=".", help="Directory to audit (default: .)")
+    audit_parser.add_argument("--json", action="store_true", help="Output in machine-readable JSON format")
+    audit_parser.add_argument("--offline", action="store_true", help="Use local cache and popular catalog only")
+    audit_parser.add_argument("--no-code", action="store_true", help="Skip scanning source code imports")
+
+    check_parser = subparsers.add_parser("check", help="Verify a single package on npm or PyPI")
+    check_parser.add_argument("package", help="Name of package to verify")
+    check_parser.add_argument("--npm", action="store_true", help="Check npm registry")
+    check_parser.add_argument("--pypi", action="store_true", help="Check PyPI registry")
+    check_parser.add_argument("--offline", action="store_true", help="Use local catalog only")
+
+    parser.add_argument("--install-hook", action="store_true", help="Install git pre-commit hook")
+
+    args = parser.parse_args()
+
+    if args.install_hook:
+        install_hook()
+        sys.exit(0)
+
+    if args.command == "check":
+        eco = "npm" if args.npm else "pypi"
+        res = verify_npm(args.package, args.offline) if eco == "npm" else verify_pypi(args.package, args.offline)
+        print(json.dumps(res, indent=2))
+        sys.exit(0 if res.get('exists') else 1)
+
+    # Default to audit
+    target_path = getattr(args, 'path', '.') or '.'
+    is_json = getattr(args, 'json', False)
+    is_offline = getattr(args, 'offline', False)
+    scan_code = not getattr(args, 'no_code', False)
+
+    res = audit_directory(target_path, offline=is_offline, scan_code=scan_code)
+
+    if is_json:
+        print(json.dumps(res, indent=2))
+    else:
+        print_audit_report(res)
+
+    sys.exit(0 if res['passed'] else 1)
+
+if __name__ == '__main__':
+    main()
+
