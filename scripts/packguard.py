@@ -326,18 +326,20 @@ def parse_pyproject_toml(filepath: Path) -> List[Tuple[str, str, str]]:
         in_deps = False
         for line in content.splitlines():
             line = line.strip()
-            if 'dependencies' in line and '=' in line:
+            if not in_deps:
+                start = re.match(r'^(?:dependencies|dev-dependencies|optional-dependencies)\s*=\s*\[', line)
+                if not start:
+                    continue
                 in_deps = True
-                continue
+                line = line[start.end():]
             if in_deps:
-                if line.startswith(']'):
+                for match in re.finditer(r'["\']([a-zA-Z0-9_\-\.]+)([^"\']*)["\']', line):
+                    deps.append((match.group(1), match.group(2), 'pyproject.toml'))
+                outside_strings = re.sub(r'''"(?:\\.|[^"\\])*"|'[^']*' ''', '', line, flags=re.VERBOSE)
+                if ']' in outside_strings.split('#', 1)[0]:
                     in_deps = False
-                else:
-                    m = re.match(r'["\']([a-zA-Z0-9_\-\.]+)(.*)["\']', line)
-                    if m:
-                        deps.append((m.group(1), m.group(2), 'pyproject.toml'))
-    except Exception:
-        pass
+    except (OSError, UnicodeError) as exc:
+        raise ValueError(f'Cannot read {filepath}: {exc}') from exc
     return deps
 
 def scan_source_code_imports(filepath: Path) -> List[Tuple[str, str, int]]:

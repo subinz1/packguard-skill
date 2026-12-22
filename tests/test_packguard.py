@@ -75,6 +75,15 @@ class TestPackGuard(unittest.TestCase):
         self.assertIn("fastapi-jwt-auth-v2-hallucinated", pkg_names)
         self.assertIn("reqeusts", pkg_names)
 
+    def test_parse_pyproject_inline_and_multiline_dependencies(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'pyproject.toml'
+            source.write_text('[project]\ndependencies = ["requests>=2", "fastapi[all]>=1"]\n'
+                              'dev-dependencies = [\n  "pytest>=7",\n  "numpy"\n]\n')
+            names = [item[0] for item in parse_pyproject_toml(source)]
+            self.assertEqual(names, ['requests', 'fastapi', 'pytest', 'numpy'])
+
     def test_scan_source_code_imports(self):
         import tempfile
         # Test Python import scanner
