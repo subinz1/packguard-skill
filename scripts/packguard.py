@@ -209,12 +209,11 @@ def verify_npm(package_name: str, offline: bool = False) -> Dict[str, Any]:
     except Exception:
         pass
 
-    exists = full_name.lower() in POPULAR_NPM
     return {
-        'status': 'VERIFIED' if exists else 'TIMEOUT',
-        'exists': exists,
+        'status': 'TIMEOUT',
+        'exists': False,
         'ecosystem': 'npm',
-        'details': 'Popular catalog fallback' if exists else 'Network timeout',
+        'details': 'Registry lookup failed',
         'typosquat_target': typo
     }
 def verify_pypi(package_name: str, offline: bool = False) -> Dict[str, Any]:
@@ -276,12 +275,11 @@ def verify_pypi(package_name: str, offline: bool = False) -> Dict[str, Any]:
     except Exception:
         pass
 
-    exists = norm_name in POPULAR_PYPI or clean_name.lower() in POPULAR_PYPI
     return {
-        'status': 'VERIFIED' if exists else 'TIMEOUT',
-        'exists': exists,
+        'status': 'TIMEOUT',
+        'exists': False,
         'ecosystem': 'pypi',
-        'details': 'Popular catalog fallback' if exists else 'Network timeout',
+        'details': 'Registry lookup failed',
         'typosquat_target': typo
     }
 
@@ -291,13 +289,16 @@ def parse_package_json(filepath: Path) -> List[Tuple[str, str, str]]:
     try:
         with open(filepath, 'r', encoding='utf-8') as f:
             data = json.load(f)
+        if not isinstance(data, dict):
+            raise ValueError('package.json must contain an object')
         for dtype in ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']:
             group = data.get(dtype, {})
-            if isinstance(group, dict):
-                for pkg, ver in group.items():
-                    deps.append((pkg, ver, dtype))
-    except Exception:
-        pass
+            if not isinstance(group, dict):
+                raise ValueError(f'{dtype} must contain an object')
+            for pkg, ver in group.items():
+                deps.append((pkg, ver, dtype))
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise ValueError(f'Cannot read {filepath}: {exc}') from exc
     return deps
 
 def parse_requirements_txt(filepath: Path) -> List[Tuple[str, str, str]]:
@@ -313,8 +314,8 @@ def parse_requirements_txt(filepath: Path) -> List[Tuple[str, str, str]]:
                 if match:
                     pkg, ver = match.group(1), match.group(2).strip()
                     deps.append((pkg, ver, filepath.name))
-    except Exception:
-        pass
+    except (OSError, UnicodeError) as exc:
+        raise ValueError(f'Cannot read {filepath}: {exc}') from exc
     return deps
 
 def parse_pyproject_toml(filepath: Path) -> List[Tuple[str, str, str]]:
@@ -391,10 +392,14 @@ def color(text: str, *styles: str, enabled: bool = True) -> str:
 def audit_directory(root_dir: str, offline: bool = False, scan_code: bool = True) -> Dict[str, Any]:
     """Audit all manifests and code imports in target directory."""
     root = Path(root_dir)
+    if not root.is_dir():
+        raise ValueError(f"Audit path is not a directory: {root_dir}")
     findings = []
+    errors = []
     verified_count = 0
     hallucinated_count = 0
     typosquat_count = 0
+    unverified_count = 0
 
     checked_pkgs = set()
 
@@ -417,23 +422,30 @@ def audit_directory(root_dir: str, offline: bool = False, scan_code: bool = True
         }
         findings.append(item)
 
+    def process_manifest(path: Path, parser, eco: str):
+        source = str(path.relative_to(root))
+        try:
+            dependencies = parser(path)
+        except ValueError as exc:
+            errors.append({'source': source, 'details': str(exc)})
+            return
+        for pkg, _, _ in dependencies:
+            process_pkg(pkg, eco, source)
+
     # 1. Scan package.json
     for pjson in root.glob('**/package.json'):
         if 'node_modules' in pjson.parts or '.git' in pjson.parts: continue
-        for pkg, ver, dtype in parse_package_json(pjson):
-            process_pkg(pkg, 'npm', str(pjson.relative_to(root)))
+        process_manifest(pjson, parse_package_json, 'npm')
 
     # 2. Scan requirements.txt
     for req in root.glob('**/requirements*.txt'):
         if '.venv' in req.parts or 'venv' in req.parts or '.git' in req.parts: continue
-        for pkg, ver, src in parse_requirements_txt(req):
-            process_pkg(pkg, 'pypi', str(req.relative_to(root)))
+        process_manifest(req, parse_requirements_txt, 'pypi')
 
     # 3. Scan pyproject.toml
     for pyproj in root.glob('**/pyproject.toml'):
         if '.git' in pyproj.parts: continue
-        for pkg, ver, src in parse_pyproject_toml(pyproj):
-            process_pkg(pkg, 'pypi', str(pyproj.relative_to(root)))
+        process_manifest(pyproj, parse_pyproject_toml, 'pypi')
 
     # 4. Scan source code imports if requested
     if scan_code:
@@ -450,6 +462,8 @@ def audit_directory(root_dir: str, offline: bool = False, scan_code: bool = True
             verified_count += 1
         elif st == 'HALLUCINATED':
             hallucinated_count += 1
+        else:
+            unverified_count += 1
         if f.get('typosquat_target'):
             typosquat_count += 1
 
@@ -459,8 +473,10 @@ def audit_directory(root_dir: str, offline: bool = False, scan_code: bool = True
         'verified': verified_count,
         'hallucinated': hallucinated_count,
         'typosquats': typosquat_count,
+        'unverified': unverified_count,
+        'errors': errors,
         'findings': findings,
-        'passed': hallucinated_count == 0 and typosquat_count == 0
+        'passed': hallucinated_count == 0 and typosquat_count == 0 and unverified_count == 0 and not errors
     }
 
 def print_audit_report(result: Dict[str, Any], use_color: bool = True):
@@ -470,11 +486,15 @@ def print_audit_report(result: Dict[str, Any], use_color: bool = True):
     print("\n" + "=" * 70)
     print(f"📦 PackGuard Pre-Flight Registry Audit : {status_str}")
     print(f"   Target: {result['root']}")
-    print(f"   Packages: {result['total_dependencies']} total | {result['verified']} verified | {result['hallucinated']} hallucinated | {result['typosquats']} typosquat risks")
+    print(f"   Packages: {result['total_dependencies']} total | {result['verified']} verified | {result['hallucinated']} hallucinated | {result['unverified']} unverified | {result['typosquats']} typosquat risks")
     print("=" * 70 + "\n")
 
+    for error in result['errors']:
+        print(color(f"❌ {error['source']}: {error['details']}", Style.RED, enabled=use_color))
+
     if not result['findings']:
-        print(color("No dependencies or package manifests detected.", Style.GRAY, enabled=use_color))
+        if not result['errors']:
+            print(color("No dependencies or package manifests detected.", Style.GRAY, enabled=use_color))
         return
 
     for item in result['findings']:
@@ -493,12 +513,15 @@ def print_audit_report(result: Dict[str, Any], use_color: bool = True):
         elif st == 'STDLIB':
             tag = color("📘 STDLIB     ", Style.BOLD, Style.CYAN, enabled=use_color)
             detail = color("Standard runtime library", Style.GRAY, enabled=use_color)
+        elif st in ('UNKNOWN_OFFLINE', 'TIMEOUT'):
+            tag = color("❔ UNVERIFIED ", Style.BOLD, Style.YELLOW, enabled=use_color)
+            detail = color(item.get('details') or 'Registry lookup did not complete', Style.YELLOW, enabled=use_color)
         else:
             tag = color("✅ VERIFIED   ", Style.BOLD, Style.GREEN, enabled=use_color)
             detail = color(item.get('details') or 'Available on registry', Style.GRAY, enabled=use_color)
 
         print(f"  {tag}  [{eco}] {pkg:<25} ({src}{line_info})")
-        if st == 'HALLUCINATED' or item.get('typosquat_target'):
+        if st in ('HALLUCINATED', 'UNKNOWN_OFFLINE', 'TIMEOUT') or item.get('typosquat_target'):
             print(f"      └─ {detail}")
     print()
 
@@ -562,7 +585,10 @@ def main():
     is_offline = getattr(args, 'offline', False)
     scan_code = not getattr(args, 'no_code', False)
 
-    res = audit_directory(target_path, offline=is_offline, scan_code=scan_code)
+    try:
+        res = audit_directory(target_path, offline=is_offline, scan_code=scan_code)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     if is_json:
         print(json.dumps(res, indent=2))

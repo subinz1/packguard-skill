@@ -3,6 +3,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 # Add scripts directory to path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'scripts'))
@@ -137,12 +138,60 @@ class TestPackGuard(unittest.TestCase):
             shutil.copy(self.fixtures_dir / 'hallucinated_package.json', Path(temp_dir) / 'package.json')
             shutil.copy(self.fixtures_dir / 'hallucinated_requirements.txt', Path(temp_dir) / 'requirements.txt')
 
-            res = audit_directory(temp_dir, offline=True, scan_code=False)
+            with patch('packguard.cache.get', return_value=None):
+                res = audit_directory(temp_dir, offline=True, scan_code=False)
             self.assertFalse(res['passed'])
-            self.assertGreater(res['hallucinated'], 0)
+            self.assertEqual(res['hallucinated'], 0)
+            self.assertGreater(res['unverified'], 0)
             self.assertGreater(res['typosquats'], 0)
         finally:
             shutil.rmtree(temp_dir)
+
+    def test_unverified_package_does_not_pass_offline(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / 'requirements.txt').write_text('unlisted-example-dependency-xyz\n')
+            with patch('packguard.cache.get', return_value=None):
+                result = audit_directory(directory, offline=True, scan_code=False)
+            self.assertFalse(result['passed'])
+            self.assertEqual(result['unverified'], 1)
+            self.assertEqual(result['hallucinated'], 0)
+            self.assertEqual(result['findings'][0]['status'], 'UNKNOWN_OFFLINE')
+
+    def test_registry_error_does_not_verify_popular_packages(self):
+        import urllib.error
+        with patch('packguard.cache.get', return_value=None), \
+             patch('packguard.urllib.request.urlopen', side_effect=urllib.error.URLError('offline')):
+            for verify, name in ((verify_pypi, 'requests'), (verify_npm, 'react')):
+                with self.subTest(name=name):
+                    result = verify(name)
+                    self.assertEqual(result['status'], 'TIMEOUT')
+                    self.assertFalse(result['exists'])
+
+    def test_registry_404_is_distinct_from_an_unverified_lookup(self):
+        import urllib.error
+        error = urllib.error.HTTPError('https://pypi.org/', 404, 'Not found', None, None)
+        with patch('packguard.cache.get', return_value=None), \
+             patch('packguard.cache.set'), \
+             patch('packguard.urllib.request.urlopen', side_effect=error):
+            result = verify_pypi('unlisted-example-dependency-xyz')
+        self.assertEqual(result['status'], 'HALLUCINATED')
+
+    def test_missing_audit_directory_is_an_error(self):
+        with self.assertRaises(ValueError):
+            audit_directory('/path/that/does/not/exist', offline=True)
+
+    def test_invalid_manifest_does_not_pass_or_stop_other_checks(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'package.json').write_text('{invalid json')
+            (root / 'requirements.txt').write_text('requests\n')
+            with patch('packguard.cache.get', return_value=None):
+                result = audit_directory(directory, offline=True, scan_code=False)
+            self.assertFalse(result['passed'])
+            self.assertEqual(result['errors'][0]['source'], 'package.json')
+            self.assertEqual(result['verified'], 1)
 
     def test_hook_installation_preserves_existing_hook(self):
         import tempfile
