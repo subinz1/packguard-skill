@@ -12,6 +12,7 @@ import time
 import urllib.request
 import urllib.error
 import argparse
+import shlex
 from pathlib import Path
 from typing import Dict, List, Set, Tuple, Optional, Any
 
@@ -499,25 +500,30 @@ def print_audit_report(result: Dict[str, Any], use_color: bool = True):
             print(f"      └─ {detail}")
     print()
 
-def install_hook():
-    hook_dir = Path('.git') / 'hooks'
-    if not hook_dir.exists():
+def install_hook(repo_dir: str = '.'):
+    hook_dir = Path(repo_dir) / '.git' / 'hooks'
+    if not hook_dir.is_dir():
         print("❌ Error: Not inside a git repository root.")
-        sys.exit(1)
+        return False
     hook_path = hook_dir / 'pre-commit'
-    hook_script = """#!/bin/sh
+    hook_script = f"""#!/bin/sh
 # PackGuard Pre-commit Hook: Verify dependencies before committing
 echo "📦 PackGuard: Checking for package hallucinations & typosquats..."
-packguard audit --offline
+python3 {shlex.quote(os.path.abspath(__file__))} audit --offline
 if [ $? -ne 0 ]; then
   echo "\\n❌ PackGuard: Hallucinated or risky dependencies detected. Check manifests."
   exit 1
 fi
 """
-    with open(hook_path, 'w', encoding='utf-8') as f:
-        f.write(hook_script)
+    try:
+        with open(hook_path, 'x', encoding='utf-8') as f:
+            f.write(hook_script)
+    except FileExistsError:
+        print(f"Error: '{hook_path}' already exists; leaving it unchanged.")
+        return False
     os.chmod(hook_path, 0o755)
     print(f"✅ PackGuard: Successfully installed git pre-commit hook to '{hook_path}'")
+    return True
 
 def main():
     parser = argparse.ArgumentParser(description="PackGuard - Pre-flight package hallucination and slopsquatting verifier")
@@ -540,8 +546,7 @@ def main():
     args = parser.parse_args()
 
     if args.install_hook:
-        install_hook()
-        sys.exit(0)
+        sys.exit(0 if install_hook() else 1)
 
     if args.command == "check":
         eco = "npm" if args.npm else "pypi"
