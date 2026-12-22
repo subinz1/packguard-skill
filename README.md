@@ -5,7 +5,7 @@
 [![Python: 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
 [![Registries: npm & PyPI](https://img.shields.io/badge/registries-npm%20%7C%20PyPI-orange.svg)](#)
 
-A pre-flight package hallucination and slopsquatting registry verifier for AI coding agents.
+A pre-flight dependency checker for npm and PyPI packages used by AI coding agents.
 
 AI coding models (Claude Code, Cursor, Copilot, ChatGPT, Cline) frequently invent plausible-sounding packages that **do not exist** on official registries. Attackers exploit this behavior by **slopsquatting**—registering commonly hallucinated package names containing malicious payloads or credential stealers.
 
@@ -13,12 +13,11 @@ AI coding models (Claude Code, Cursor, Copilot, ChatGPT, Cline) frequently inven
 
 ---
 
-## 🎯 The 4 Traps PackGuard Stops
+## What it checks
 
-1. **Phantom Packages**: Plausible names invented by LLMs (`fastapi-auth-jwt`, `react-virtual-multiselect`, `torch-optimizer-utils`).
-2. **Slopsquatting Attacks**: Malicious packages registered by adversaries specifically targeting names LLMs hallucinate.
-3. **Typosquatting**: Subtle single-character mutations of top packages (`reqeusts` vs `requests`, `collorama` vs `colorama`).
-4. **Runtime Standard Library Confusion**: Using Node.js modules in Python or vice versa without native support.
+PackGuard looks for registry 404s and names similar to a small catalog of popular packages. Registry timeouts and packages absent from the offline catalog are reported as unverified; they do not pass the audit.
+
+These are heuristics, not a security guarantee. A package can exist on a registry and still be malicious, and name similarity alone cannot establish intent. Review the publisher and source separately. Python import names may differ from their distribution names.
 
 ---
 
@@ -29,61 +28,51 @@ AI coding models (Claude Code, Cursor, Copilot, ChatGPT, Cline) frequently inven
 # Add as an Agent Skill
 npx skills add subinz1/packguard-skill
 
-# Or install locally
-./install_skills.sh
+# Or clone for the CLI examples below
+git clone https://github.com/subinz1/packguard-skill.git
+cd packguard-skill
 ```
 
 ### 2. Audit Dependencies
 ```bash
-# Audit current directory manifests & imports
-packguard audit
+# Audit a project's manifests and imports
+./bin/packguard audit /path/to/project
 
-# Audit a specific directory
-packguard audit /path/to/project
+# Audit manifests only
+./bin/packguard audit /path/to/project --no-code
 
 # Fast offline audit using local cache & popular catalog
-packguard audit --offline
+./bin/packguard audit /path/to/project --offline
 
 # Machine-readable JSON output for CI pipelines
-packguard audit --json
+./bin/packguard audit /path/to/project --json
 ```
 
 ### 3. Check Single Package
 ```bash
-packguard check fastapi-jwt-auth --pypi
-packguard check react-virtual-multiselect --npm
+./bin/packguard check fastapi-jwt-auth --pypi
+./bin/packguard check react-virtual-multiselect --npm
 ```
 
 ### 4. Git Pre-Commit Hook
 ```bash
-packguard --install-hook
+cd /path/to/project
+/path/to/packguard-skill/bin/packguard --install-hook
 ```
+
+The installer will not overwrite an existing hook. Its offline check may report
+uncached packages as unverified.
 
 ---
 
 ## 🏗️ Architecture
 
-```
-       ┌────────────────────────┐
-       │   AI-Generated Code    │
-       │ (Imports & Manifests)  │
-       └───────────┬────────────┘
-                   │
-                   ▼
-       ┌────────────────────────┐
-       │    PACKGUARD GATE      │
-       │  1. Stdlib Filter      │
-       │  2. Registry Probe     │
-       │  3. Typosquat Distance │
-       │  4. Slopsquat Age Check│
-       └───────────┬────────────┘
-                   │
-         ┌─────────┴─────────┐
-         ▼                   ▼
-    🚨 REJECT             🛡️ PASS
-  Hallucinated /        Verified on
-  Slopsquatted          npm / PyPI
-```
+The auditor extracts supported dependency names, filters known standard-library
+modules, checks registry or cache results, and reports close matches to its
+popular-package catalog. Offline catalog matches are not live registry checks.
+Manifest and import extraction is heuristic; the current `pyproject.toml`
+parser handles basic dependency arrays rather than every TOML dependency form.
+Verify dependency coverage separately.
 
 ---
 

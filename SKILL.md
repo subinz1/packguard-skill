@@ -1,28 +1,10 @@
 ---
-name: PackGuard
-version: 1.0.0
-description: Pre-flight package hallucination and slopsquatting registry verifier for npm & PyPI in AI coding agents.
-author: Subin George
+name: packguard
+description: Check npm and PyPI dependencies for missing packages and potential name confusion before installation.
 license: MIT
-tools:
-  - name: audit_dependencies
-    description: Scan package manifests (package.json, requirements.txt, pyproject.toml) and code imports for hallucinated or slopsquatted packages.
-    parameters:
-      path:
-        type: string
-        description: Directory or file path to audit (defaults to workspace root)
-      offline:
-        type: boolean
-        description: Use local catalog cache without making external HTTP requests
-  - name: verify_package
-    description: Verify whether a specific package name exists on the official npm or PyPI registry.
-    parameters:
-      package_name:
-        type: string
-        description: Name of the package to verify (e.g. "requests", "react", "fastapi-auth-jwt")
-      ecosystem:
-        type: string
-        description: Target ecosystem ("npm" or "pypi")
+metadata:
+  author: Subin George
+  version: "1.0.0"
 ---
 
 # 📦 PackGuard: Pre-Flight Package Hallucination & Slopsquatting Verifier
@@ -31,29 +13,10 @@ tools:
 
 AI coding assistants (Claude Code, Cursor, Copilot, ChatGPT, Cline) frequently invent plausible-sounding packages that **do not exist** on official registries. Attackers exploit this behavior by **slopsquatting**—registering commonly hallucinated package names containing malicious payloads or info-stealers.
 
-**PackGuard** is the pre-flight verification gate that audits every dependency and import before code is executed or installed.
-
-```
-       ┌────────────────────────┐
-       │   AI-Generated Code    │
-       │ (Imports & Manifests)  │
-       └───────────┬────────────┘
-                   │
-                   ▼
-       ┌────────────────────────┐
-       │    PACKGUARD GATE      │
-       │  1. Stdlib Filter      │
-       │  2. Registry Probe     │
-       │  3. Typosquat Distance │
-       │  4. Slopsquat Age Check│
-       └───────────┬────────────┘
-                   │
-         ┌─────────┴─────────┐
-         ▼                   ▼
-    🚨 REJECT             🛡️ PASS
-  Hallucinated /        Verified on
-  Slopsquatted          npm / PyPI
-```
+**PackGuard** checks supported manifests and imports against registry metadata
+and a small name-similarity catalog. Registry existence does not establish that
+a package is legitimate or safe, and the scanner cannot detect all malicious
+or slopsquatted packages. Verify the package's source and provenance separately.
 
 ---
 
@@ -88,9 +51,11 @@ packguard check react-virtual-multiselect --npm
 # 4. JSON output for CI/CD pipelines
 packguard audit --json
 
-# 5. Install Git Pre-Commit Hook
-packguard --install-hook
 ```
+
+Use the `packguard_audit` and `packguard_verify_package` MCP tools when the
+server is configured. Install a Git hook only when requested; the installer
+leaves an existing hook untouched.
 
 ---
 
@@ -99,6 +64,11 @@ packguard --install-hook
 PackGuard verifies packages against:
 1. **Python Standard Library**: Automatically whitelists 200+ built-in modules (`os`, `sys`, `json`, `math`, `pathlib`, `typing`, etc.).
 2. **Node.js Built-ins**: Automatically whitelists standard runtime modules (`fs`, `path`, `http`, `crypto`, `child_process`, etc.).
-3. **Official PyPI Registry**: `https://pypi.org/pypi/<pkg>/json` with status code, release history, and metadata.
+3. **Official PyPI Registry**: `https://pypi.org/pypi/<pkg>/json` with package metadata.
 4. **Official npm Registry**: `https://registry.npmjs.org/<pkg>` with package availability and version history.
-5. **Local TTL Cache**: Caches registry lookups in `~/.cache/packguard/` to guarantee sub-millisecond repeat execution.
+5. **Local TTL Cache**: Caches registry lookups in `~/.cache/packguard/`.
+
+An offline or failed lookup is unresolved unless the local catalog or a valid
+cache entry provides a result. Treat unresolved packages as requiring further
+verification, not as evidence that they exist or are malicious. Python import
+names can differ from their distribution names; review those mappings manually.
