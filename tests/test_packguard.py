@@ -182,13 +182,14 @@ class TestPackGuard(unittest.TestCase):
             self.assertEqual({item['status'] for item in result['findings']}, {'UNKNOWN_OFFLINE'})
 
     def test_builtin_named_manifest_dependencies_are_looked_up_online(self):
+        import io
         import tempfile
         import urllib.error
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'requirements.txt').write_text('json\n')
             (root / 'package.json').write_text('{"dependencies": {"path": "*"}}')
-            error = urllib.error.HTTPError('https://example.invalid/', 404, 'Not found', None, None)
+            error = urllib.error.HTTPError('https://example.invalid/', 404, 'Not found', None, io.BytesIO())
             self.addCleanup(error.close)
             with patch('packguard.cache.get', return_value=None), \
                  patch('packguard.cache.set'), \
@@ -219,8 +220,9 @@ class TestPackGuard(unittest.TestCase):
                     self.assertFalse(result['exists'])
 
     def test_registry_404_is_distinct_from_an_unverified_lookup(self):
+        import io
         import urllib.error
-        error = urllib.error.HTTPError('https://pypi.org/', 404, 'Not found', None, None)
+        error = urllib.error.HTTPError('https://pypi.org/', 404, 'Not found', None, io.BytesIO())
         self.addCleanup(error.close)
         with patch('packguard.cache.get', return_value=None), \
              patch('packguard.cache.set'), \
