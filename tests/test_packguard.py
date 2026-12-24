@@ -9,6 +9,7 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'scripts'))
 
 from packguard import (
+    CacheManager,
     levenshtein_distance,
     find_typosquat_candidate,
     parse_package_json,
@@ -33,6 +34,16 @@ class TestPackGuard(unittest.TestCase):
         self.assertEqual(levenshtein_distance("requests", "reqeusts"), 2)
         self.assertEqual(levenshtein_distance("colorama", "collorama"), 1)
         self.assertEqual(levenshtein_distance("react", "vue"), 5)
+
+    def test_scoped_npm_packages_do_not_share_cache_entries(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            cache = CacheManager()
+            cache.cache_dir = Path(directory)
+            cache.set('npm_@scope/foo_bar', {'status': 'VERIFIED'})
+            cache.set('npm_@scope_foo/bar', {'status': 'HALLUCINATED'})
+            self.assertEqual(cache.get('npm_@scope/foo_bar')['status'], 'VERIFIED')
+            self.assertEqual(cache.get('npm_@scope_foo/bar')['status'], 'HALLUCINATED')
 
     def test_typosquat_detection(self):
         # reqeusts is distance 2 to requests

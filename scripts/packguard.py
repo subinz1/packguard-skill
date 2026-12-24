@@ -11,6 +11,7 @@ import re
 import time
 import urllib.request
 import urllib.error
+import urllib.parse
 import argparse
 import shlex
 from pathlib import Path
@@ -114,7 +115,7 @@ class CacheManager:
             pass
 
     def get(self, key: str) -> Optional[dict]:
-        safe_key = re.sub(r'[^a-zA-Z0-9_\-\.]', '_', key)
+        safe_key = urllib.parse.quote(key, safe='')
         path = self.cache_dir / f"{safe_key}.json"
         if not path.exists():
             return None
@@ -128,7 +129,7 @@ class CacheManager:
         return None
 
     def set(self, key: str, payload: dict):
-        safe_key = re.sub(r'[^a-zA-Z0-9_\-\.]', '_', key)
+        safe_key = urllib.parse.quote(key, safe='')
         path = self.cache_dir / f"{safe_key}.json"
         try:
             with open(path, 'w', encoding='utf-8') as f:
@@ -176,7 +177,6 @@ def verify_npm(package_name: str, offline: bool = False) -> Dict[str, Any]:
             'typosquat_target': typo
         }
 
-    import urllib.parse
     url = f"https://registry.npmjs.org/{urllib.parse.quote(full_name, safe='@')}"
     req = urllib.request.Request(url, headers={'User-Agent': 'PackGuard-Skill/1.0', 'Accept': 'application/json'})
 
