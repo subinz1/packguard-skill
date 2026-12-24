@@ -169,6 +169,45 @@ class TestPackGuard(unittest.TestCase):
             self.assertEqual(result['hallucinated'], 0)
             self.assertEqual(result['findings'][0]['status'], 'UNKNOWN_OFFLINE')
 
+    def test_manifest_dependencies_are_not_whitelisted_as_builtins(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'requirements.txt').write_text('json\n')
+            (root / 'package.json').write_text('{"dependencies": {"path": "*"}}')
+            with patch('packguard.cache.get', return_value=None):
+                result = audit_directory(directory, offline=True, scan_code=False)
+            self.assertFalse(result['passed'])
+            self.assertEqual(result['unverified'], 2)
+            self.assertEqual({item['status'] for item in result['findings']}, {'UNKNOWN_OFFLINE'})
+
+    def test_builtin_named_manifest_dependencies_are_looked_up_online(self):
+        import tempfile
+        import urllib.error
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'requirements.txt').write_text('json\n')
+            (root / 'package.json').write_text('{"dependencies": {"path": "*"}}')
+            error = urllib.error.HTTPError('https://example.invalid/', 404, 'Not found', None, None)
+            self.addCleanup(error.close)
+            with patch('packguard.cache.get', return_value=None), \
+                 patch('packguard.cache.set'), \
+                 patch('packguard.urllib.request.urlopen', side_effect=error) as lookup:
+                result = audit_directory(directory, scan_code=False)
+            self.assertEqual(lookup.call_count, 2)
+            self.assertEqual(result['hallucinated'], 2)
+            self.assertFalse(result['passed'])
+
+    def test_explicit_package_check_does_not_treat_builtins_as_verified(self):
+        import io
+        from contextlib import redirect_stdout
+        from packguard import main
+        with patch.object(sys, 'argv', ['packguard', 'check', 'json', '--pypi', '--offline']), \
+             patch('packguard.cache.get', return_value=None), redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit) as result:
+                main()
+        self.assertEqual(result.exception.code, 1)
+
     def test_registry_error_does_not_verify_popular_packages(self):
         import urllib.error
         with patch('packguard.cache.get', return_value=None), \
@@ -182,6 +221,7 @@ class TestPackGuard(unittest.TestCase):
     def test_registry_404_is_distinct_from_an_unverified_lookup(self):
         import urllib.error
         error = urllib.error.HTTPError('https://pypi.org/', 404, 'Not found', None, None)
+        self.addCleanup(error.close)
         with patch('packguard.cache.get', return_value=None), \
              patch('packguard.cache.set'), \
              patch('packguard.urllib.request.urlopen', side_effect=error):

@@ -18,6 +18,9 @@ AI coding models (Claude Code, Cursor, Copilot, ChatGPT, Cline) frequently inven
 PackGuard looks for registry 404s and names similar to a small catalog of popular packages. Registry timeouts and packages absent from the offline catalog are reported as unverified; they do not pass the audit.
 
 These are heuristics, not a security guarantee. A package can exist on a registry and still be malicious, and name similarity alone cannot establish intent. Review the publisher and source separately. Python import names may differ from their distribution names.
+Names listed in dependency manifests are checked as packages even when they
+match a Python or Node.js built-in; built-ins are excluded only when scanning
+source imports.
 
 ---
 

@@ -151,11 +151,11 @@ def find_typosquat_candidate(name: str, popular_set: Set[str]) -> Optional[str]:
                 return popular
     return None
 
-def verify_npm(package_name: str, offline: bool = False) -> Dict[str, Any]:
+def verify_npm(package_name: str, offline: bool = False, *, allow_stdlib: bool = True) -> Dict[str, Any]:
     """Verify package existence against official npm registry."""
     full_name = package_name.strip()
 
-    if full_name in NODE_STDLIB:
+    if allow_stdlib and full_name in NODE_STDLIB:
         return {'status': 'STDLIB', 'exists': True, 'ecosystem': 'npm', 'details': 'Node.js runtime built-in'}
 
     typo = find_typosquat_candidate(full_name, POPULAR_NPM)
@@ -216,12 +216,12 @@ def verify_npm(package_name: str, offline: bool = False) -> Dict[str, Any]:
         'details': 'Registry lookup failed',
         'typosquat_target': typo
     }
-def verify_pypi(package_name: str, offline: bool = False) -> Dict[str, Any]:
+def verify_pypi(package_name: str, offline: bool = False, *, allow_stdlib: bool = True) -> Dict[str, Any]:
     """Verify package existence against official PyPI registry."""
     clean_name = re.split(r'[=><~!]', package_name)[0].strip()
     norm_name = re.sub(r'[-_.]+', '-', clean_name).lower()
 
-    if norm_name in PYTHON_STDLIB or clean_name in PYTHON_STDLIB:
+    if allow_stdlib and (norm_name in PYTHON_STDLIB or clean_name in PYTHON_STDLIB):
         return {'status': 'STDLIB', 'exists': True, 'ecosystem': 'pypi', 'details': 'Python Standard Library module'}
 
     typo = find_typosquat_candidate(norm_name, POPULAR_PYPI)
@@ -403,13 +403,14 @@ def audit_directory(root_dir: str, offline: bool = False, scan_code: bool = True
 
     checked_pkgs = set()
 
-    def process_pkg(pkg_name: str, eco: str, source_file: str, lineno: Optional[int] = None):
+    def process_pkg(pkg_name: str, eco: str, source_file: str, lineno: Optional[int] = None, *, manifest: bool = False):
         key = f"{eco}:{pkg_name}"
         if key in checked_pkgs:
             return
         checked_pkgs.add(key)
 
-        res = verify_npm(pkg_name, offline) if eco == 'npm' else verify_pypi(pkg_name, offline)
+        verify = verify_npm if eco == 'npm' else verify_pypi
+        res = verify(pkg_name, offline, allow_stdlib=not manifest)
 
         item = {
             'package': pkg_name,
@@ -430,7 +431,7 @@ def audit_directory(root_dir: str, offline: bool = False, scan_code: bool = True
             errors.append({'source': source, 'details': str(exc)})
             return
         for pkg, _, _ in dependencies:
-            process_pkg(pkg, eco, source)
+            process_pkg(pkg, eco, source, manifest=True)
 
     # 1. Scan package.json
     for pjson in root.glob('**/package.json'):
@@ -575,7 +576,8 @@ def main():
 
     if args.command == "check":
         eco = "npm" if args.npm else "pypi"
-        res = verify_npm(args.package, args.offline) if eco == "npm" else verify_pypi(args.package, args.offline)
+        verify = verify_npm if eco == "npm" else verify_pypi
+        res = verify(args.package, args.offline, allow_stdlib=False)
         print(json.dumps(res, indent=2))
         sys.exit(0 if res.get('exists') else 1)
 
