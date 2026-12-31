@@ -350,8 +350,8 @@ def scan_source_code_imports(filepath: Path) -> List[Tuple[str, str, int]]:
     try:
         with open(filepath, 'r', encoding='utf-8') as f:
             lines = f.readlines()
-    except Exception:
-        return []
+    except (OSError, UnicodeError) as exc:
+        raise ValueError(f'Cannot read {filepath}: {exc}') from exc
 
     if ext in ['.py']:
         for i, line in enumerate(lines, 1):
@@ -454,8 +454,14 @@ def audit_directory(root_dir: str, offline: bool = False, scan_code: bool = True
             for src_file in root.glob(f'**/{ext}'):
                 if any(x in src_file.parts for x in ['node_modules', '.git', '.venv', 'venv', 'dist', 'out']):
                     continue
-                for pkg, eco, line in scan_source_code_imports(src_file):
-                    process_pkg(pkg, eco, str(src_file.relative_to(root)), line)
+                source = str(src_file.relative_to(root))
+                try:
+                    imports = scan_source_code_imports(src_file)
+                except ValueError as exc:
+                    errors.append({'source': source, 'details': str(exc)})
+                    continue
+                for pkg, eco, line in imports:
+                    process_pkg(pkg, eco, source, line)
 
     for f in findings:
         st = f['status']

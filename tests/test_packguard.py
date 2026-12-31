@@ -246,6 +246,18 @@ class TestPackGuard(unittest.TestCase):
             self.assertEqual(result['errors'][0]['source'], 'package.json')
             self.assertEqual(result['verified'], 1)
 
+    def test_unreadable_source_does_not_produce_a_clean_audit(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'bad.py').write_bytes(b'\xff')
+            (root / 'good.py').write_text('import requests\n')
+            with patch('packguard.cache.get', return_value=None):
+                result = audit_directory(directory, offline=True)
+            self.assertFalse(result['passed'])
+            self.assertEqual(result['errors'][0]['source'], 'bad.py')
+            self.assertEqual(result['verified'], 1)
+
     def test_hook_installation_preserves_existing_hook(self):
         import tempfile
         from packguard import install_hook
