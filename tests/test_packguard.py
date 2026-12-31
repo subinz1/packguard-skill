@@ -177,6 +177,15 @@ class TestPackGuard(unittest.TestCase):
             names = [item[0] for item in parse_pyproject_toml(source)]
             self.assertEqual(names, ['requests', 'fastapi', 'pytest', 'numpy'])
 
+    def test_pyproject_comments_are_not_treated_as_dependencies(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'pyproject.toml'
+            source.write_text('[project]\ndependencies = [\n  "requests", # "fake-package"\n'
+                              '  # "another-fake-package"\n  "fastapi"\n]\n')
+            self.assertEqual([item[0] for item in parse_pyproject_toml(source)],
+                             ['requests', 'fastapi'])
+
     def test_scan_source_code_imports(self):
         import tempfile
         # Test Python import scanner

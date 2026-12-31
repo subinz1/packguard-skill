@@ -370,12 +370,29 @@ def parse_requirements_txt(filepath: Path) -> List[Tuple[str, str, str]]:
 def parse_pyproject_toml(filepath: Path) -> List[Tuple[str, str, str]]:
     """Extract packages from pyproject.toml."""
     deps = []
+
+    def without_comment(line: str) -> str:
+        quote = None
+        escaped = False
+        for index, char in enumerate(line):
+            if escaped:
+                escaped = False
+            elif quote == '"' and char == '\\':
+                escaped = True
+            elif quote and char == quote:
+                quote = None
+            elif not quote and char in ('"', "'"):
+                quote = char
+            elif not quote and char == '#':
+                return line[:index]
+        return line
+
     try:
         with open(filepath, 'r', encoding='utf-8') as f:
             content = f.read()
         in_deps = False
         for line in content.splitlines():
-            line = line.strip()
+            line = without_comment(line).strip()
             if not in_deps:
                 start = re.match(r'^(?:dependencies|dev-dependencies|optional-dependencies)\s*=\s*\[', line)
                 if not start:
