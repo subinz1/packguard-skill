@@ -302,20 +302,55 @@ def parse_package_json(filepath: Path) -> List[Tuple[str, str, str]]:
     return deps
 
 def parse_requirements_txt(filepath: Path) -> List[Tuple[str, str, str]]:
-    """Extract packages from requirements.txt -> list of (package, specifier, filename)."""
+    """Extract packages, including those in nested local requirements files."""
     deps = []
-    try:
-        with open(filepath, 'r', encoding='utf-8') as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith('#') or line.startswith('-'):
-                    continue
-                match = re.match(r'^([a-zA-Z0-9_\-\.]+)(.*)$', line)
-                if match:
-                    pkg, ver = match.group(1), match.group(2).strip()
-                    deps.append((pkg, ver, filepath.name))
-    except (OSError, UnicodeError) as exc:
-        raise ValueError(f'Cannot read {filepath}: {exc}') from exc
+    active = set()
+    visited = set()
+
+    def visit(path: Path):
+        path = path.resolve()
+        if path in active:
+            raise ValueError(f'Cyclic requirements include: {path}')
+        if path in visited:
+            return
+        active.add(path)
+        try:
+            with open(path, 'r', encoding='utf-8') as f:
+                for line in f:
+                    line = line.strip()
+                    if not line or line.startswith('#'):
+                        continue
+                    tokens = shlex.split(line, comments=True)
+                    if not tokens:
+                        continue
+                    option = tokens[0]
+                    if option in ('-r', '--requirement'):
+                        if len(tokens) != 2:
+                            raise ValueError(f'Invalid requirements include in {path}: {line}')
+                        include = tokens[1]
+                    elif option.startswith('--requirement='):
+                        include = option.split('=', 1)[1]
+                    elif option.startswith('-r') and len(option) > 2:
+                        include = option[2:]
+                    else:
+                        include = None
+                    if include is not None:
+                        if not include or '://' in include:
+                            raise ValueError(f'Unsupported requirements include in {path}: {line}')
+                        visit(path.parent / include)
+                        continue
+                    if line.startswith('-'):
+                        continue
+                    match = re.match(r'^([a-zA-Z0-9_\-\.]+)(.*)$', line)
+                    if match:
+                        deps.append((match.group(1), match.group(2).strip(), path.name))
+        except (OSError, UnicodeError) as exc:
+            raise ValueError(f'Cannot read {path}: {exc}') from exc
+        finally:
+            active.remove(path)
+        visited.add(path)
+
+    visit(filepath)
     return deps
 
 def parse_pyproject_toml(filepath: Path) -> List[Tuple[str, str, str]]:

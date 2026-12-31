@@ -76,6 +76,8 @@ popular-package catalog. Offline catalog matches are not live registry checks.
 Manifest and import extraction is heuristic; the current `pyproject.toml`
 parser handles basic dependency arrays rather than every TOML dependency form.
 Verify dependency coverage separately.
+Local `-r` requirements includes are followed recursively; missing, cyclic, or
+remote includes fail the audit instead of being silently ignored.
 
 ---
 

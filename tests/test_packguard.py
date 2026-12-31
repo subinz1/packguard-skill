@@ -87,6 +87,33 @@ class TestPackGuard(unittest.TestCase):
         self.assertIn("fastapi-jwt-auth-v2-hallucinated", pkg_names)
         self.assertIn("reqeusts", pkg_names)
 
+    def test_nested_requirements_files_are_audited(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'requirements.txt').write_text('-r deps/base.txt\n')
+            (root / 'deps').mkdir()
+            (root / 'deps' / 'base.txt').write_text('--requirement=extra.txt\nrequests\n')
+            (root / 'deps' / 'extra.txt').write_text('unknown-example-package-xyz\n')
+            with patch('packguard.cache.get', return_value=None):
+                result = audit_directory(directory, offline=True, scan_code=False)
+            self.assertFalse(result['passed'])
+            self.assertEqual({item['package'] for item in result['findings']},
+                             {'requests', 'unknown-example-package-xyz'})
+
+    def test_missing_and_cyclic_requirements_includes_fail_the_audit(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            requirements = root / 'requirements.txt'
+            for include in ('-r missing.txt\n', '-r requirements.txt\n',
+                            '-r https://example.invalid/deps.txt\n'):
+                with self.subTest(include=include):
+                    requirements.write_text(include)
+                    result = audit_directory(directory, offline=True, scan_code=False)
+                    self.assertFalse(result['passed'])
+                    self.assertEqual(len(result['errors']), 1)
+
     def test_parse_pyproject_inline_and_multiline_dependencies(self):
         import tempfile
         with tempfile.TemporaryDirectory() as directory:
