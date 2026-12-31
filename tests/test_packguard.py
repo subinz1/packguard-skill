@@ -139,6 +139,26 @@ class TestPackGuard(unittest.TestCase):
                     self.assertFalse(result['passed'])
                     self.assertEqual(result['errors'][0]['source'], 'package.json')
 
+    def test_unsupported_source_errors_do_not_echo_url_credentials(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            secret = 'placeholder-credential'
+            for name, content in (
+                ('requirements.txt', f'-r https://{secret}@example.invalid/deps.txt\n'),
+                ('requirements.txt', f'package @ https://{secret}@example.invalid/a.whl\n'),
+                ('package.json', json.dumps({'dependencies': {
+                    'example': f'git+https://{secret}@example.invalid/repo'}})),
+            ):
+                with self.subTest(name=name, content=content):
+                    source = root / name
+                    source.write_text(content)
+                    result = audit_directory(directory, offline=True, scan_code=False)
+                    self.assertFalse(result['passed'])
+                    self.assertNotIn(secret, json.dumps(result))
+                    source.unlink()
+
     def test_parse_pyproject_inline_and_multiline_dependencies(self):
         import tempfile
         with tempfile.TemporaryDirectory() as directory:

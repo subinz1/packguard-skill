@@ -302,7 +302,7 @@ def parse_package_json(filepath: Path) -> List[Tuple[str, str, str]]:
                 if (ver.startswith(('file:', 'link:', 'workspace:', 'git', 'http:', 'https:',
                                     'github:', 'gitlab:', 'bitbucket:', 'npm:'))
                         or '/' in ver):
-                    raise ValueError(f'{dtype}.{pkg} uses an unsupported dependency source: {ver}')
+                    raise ValueError(f'{dtype}.{pkg} uses an unsupported dependency source')
                 deps.append((pkg, ver, dtype))
     except (OSError, UnicodeError, ValueError) as exc:
         raise ValueError(f'Cannot read {filepath}: {exc}') from exc
@@ -333,7 +333,7 @@ def parse_requirements_txt(filepath: Path) -> List[Tuple[str, str, str]]:
                     option = tokens[0]
                     if option in ('-r', '--requirement'):
                         if len(tokens) != 2:
-                            raise ValueError(f'Invalid requirements include in {path}: {line}')
+                            raise ValueError(f'Invalid requirements include in {path}')
                         include = tokens[1]
                     elif option.startswith('--requirement='):
                         include = option.split('=', 1)[1]
@@ -343,14 +343,14 @@ def parse_requirements_txt(filepath: Path) -> List[Tuple[str, str, str]]:
                         include = None
                     if include is not None:
                         if not include or '://' in include:
-                            raise ValueError(f'Unsupported requirements include in {path}: {line}')
+                            raise ValueError(f'Unsupported requirements include in {path}')
                         visit(path.parent / include)
                         continue
                     if (option in ('-e', '--editable') or option.startswith('--editable=')
                             or (option.startswith('-e') and not option.startswith('--'))
                             or re.search(r'\s@\s', line)
                             or option.startswith(('http://', 'https://', 'git+', 'file:', './', '../', '/'))):
-                        raise ValueError(f'Unsupported direct dependency in {path}: {line}')
+                        raise ValueError(f'Unsupported direct dependency in {path}')
                     if line.startswith('-'):
                         continue
                     match = re.match(r'^([a-zA-Z0-9_\-\.]+)(.*)$', line)
