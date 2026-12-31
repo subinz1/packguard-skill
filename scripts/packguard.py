@@ -410,12 +410,17 @@ def scan_source_code_imports(filepath: Path) -> List[Tuple[str, str, int]]:
                 pkg = name.split('.')[0]
                 if pkg != '__future__' and pkg not in PYTHON_STDLIB:
                     imports.append((pkg, 'pypi', node.lineno))
-    elif ext in ['.js', '.jsx', '.ts', '.tsx', '.mjs']:
+    elif ext in ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs']:
         for i, line in enumerate(lines, 1):
-            m1 = re.search(r'''(?:import\s+.*?\s+from|require)\s*\(?['"](@?[a-zA-Z0-9_\-\.\/]+)['"]''', line)
-            if m1:
-                spec = m1.group(1)
-                if not spec.startswith('.'):
+            if line.lstrip().startswith('//'):
+                continue
+            matches = re.finditer(
+                r'''(?:\bimport\s+(?:.*?\s+from\s+)?|\bexport\s+.*?\s+from\s+|\b(?:require|import)\s*\(\s*)['"](@?[a-zA-Z0-9_\-\.\/:]+)['"]''',
+                line,
+            )
+            for match in matches:
+                spec = match.group(1)
+                if not spec.startswith(('.', 'node:')):
                     pkg = spec.split('/')[0] if not spec.startswith('@') else '/'.join(spec.split('/')[:2])
                     if pkg not in NODE_STDLIB:
                         imports.append((pkg, 'npm', i))
@@ -496,7 +501,7 @@ def audit_directory(root_dir: str, offline: bool = False, scan_code: bool = True
 
     # 4. Scan source code imports if requested
     if scan_code:
-        for ext in ['*.py', '*.ts', '*.tsx', '*.js', '*.jsx']:
+        for ext in ['*.py', '*.ts', '*.tsx', '*.js', '*.jsx', '*.mjs', '*.cjs']:
             for src_file in root.glob(f'**/{ext}'):
                 if any(x in src_file.parts for x in ['node_modules', '.git', '.venv', 'venv', 'dist', 'out']):
                     continue

@@ -186,6 +186,26 @@ class TestPackGuard(unittest.TestCase):
             self.assertFalse(result['passed'])
             self.assertEqual(result['errors'][0]['source'], 'broken.py')
 
+    def test_javascript_side_effect_dynamic_and_export_imports_are_scanned(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'source.mjs').write_text(
+                "import 'missing-side-effect-xyz';\n"
+                "const value = import('@scope/missing-dynamic');\n"
+                "export { thing } from 'missing-export-xyz';\n"
+                "import fs from 'node:fs';\n"
+                "require('another-missing-xyz'); require('yet-another-missing-xyz');\n"
+                "// require('commented-out-package');\n"
+            )
+            with patch('packguard.cache.get', return_value=None):
+                result = audit_directory(directory, offline=True)
+            self.assertFalse(result['passed'])
+            self.assertEqual({item['package'] for item in result['findings']},
+                             {'missing-side-effect-xyz', '@scope/missing-dynamic',
+                              'missing-export-xyz', 'another-missing-xyz',
+                              'yet-another-missing-xyz'})
+
     def test_verified_manifest_audit(self):
         import tempfile, shutil
         # Create a temp directory with verified files
