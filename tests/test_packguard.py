@@ -189,6 +189,34 @@ class TestPackGuard(unittest.TestCase):
             result = audit_directory(directory, offline=True, scan_code=False)
             self.assertFalse(result['passed'])
 
+    def test_pep735_groups_are_audited_including_referenced_groups(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'pyproject.toml'
+            source.write_text('[dependency-groups]\n'
+                              '"type_checks" = ["requests>=2"]\n'
+                              'test = [{include-group = "type-checks"}, "unknown-example-package-xyz"]\n')
+            names = [item[0] for item in parse_pyproject_toml(source)]
+            self.assertEqual(names, ['requests', 'unknown-example-package-xyz'])
+            result = audit_directory(directory, offline=True, scan_code=False)
+            self.assertFalse(result['passed'])
+
+    def test_pep735_invalid_groups_do_not_pass_silently(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'pyproject.toml'
+            for declarations in (
+                'test = [{include-group = "missing"}]\n',
+                'test = [{include-group = "docs"}]\ndocs = [{include-group = "test"}]\n',
+                'test = [{unknown = "value"}]\n',
+                '"type-check" = []\ntype_check = []\n',
+            ):
+                with self.subTest(declarations=declarations):
+                    source.write_text('[dependency-groups]\n' + declarations)
+                    result = audit_directory(directory, offline=True, scan_code=False)
+                    self.assertFalse(result['passed'])
+                    self.assertTrue(result['errors'])
+
     def test_malformed_pyproject_dependency_arrays_fail_the_audit(self):
         import tempfile
         with tempfile.TemporaryDirectory() as directory:

@@ -370,6 +370,14 @@ def parse_requirements_txt(filepath: Path) -> List[Tuple[str, str, str]]:
 def parse_pyproject_toml(filepath: Path) -> List[Tuple[str, str, str]]:
     """Extract packages from pyproject.toml."""
     deps = []
+    groups = {}
+    active_group = None
+
+    def group_name(name: str) -> str:
+        return re.sub(r'[-_.]+', '-', name).lower()
+
+    def parse_quoted(raw: str) -> str:
+        return json.loads(raw) if raw.startswith('"') else raw[1:-1]
 
     def without_comment(line: str) -> str:
         quote = None
@@ -401,11 +409,19 @@ def parse_pyproject_toml(filepath: Path) -> List[Tuple[str, str, str]]:
                     section = header.group(1).strip()
                     continue
                 key = (r'(?:[A-Za-z0-9_-]+|"[^"]+"|\'[^\']+\')'
-                       if section == 'project.optional-dependencies'
+                       if section in ('project.optional-dependencies', 'dependency-groups')
                        else r'(?:dependencies|dev-dependencies|optional-dependencies)')
-                start = re.match(r'^' + key + r'\s*=\s*', line)
+                start = re.match(r'^(' + key + r')\s*=\s*', line)
                 if not start:
                     continue
+                active_group = None
+                if section == 'dependency-groups':
+                    raw_name = start.group(1)
+                    name = parse_quoted(raw_name) if raw_name[0] in ('"', "'") else raw_name
+                    active_group = group_name(name)
+                    if active_group in groups:
+                        raise ValueError(f'Duplicate dependency group in {filepath}')
+                    groups[active_group] = []
                 line = line[start.end():]
                 if not line.startswith('['):
                     raise ValueError(f'Unsupported dependency declaration in {filepath}')
@@ -425,6 +441,17 @@ def parse_pyproject_toml(filepath: Path) -> List[Tuple[str, str, str]]:
                     expecting_value = True
                     line = line[1:]
                     continue
+                if active_group is not None and line.startswith('{'):
+                    include = re.match(r'''\{\s*(?:include-group|"include-group"|'include-group')\s*=\s*("(?:\\.|[^"\\])*"|'[^']*')\s*\}''', line)
+                    if not include:
+                        raise ValueError(f'Unsupported dependency group item in {filepath}')
+                    try:
+                        groups[active_group].append(group_name(parse_quoted(include.group(1))))
+                    except ValueError as exc:
+                        raise ValueError(f'Invalid dependency group include in {filepath}') from exc
+                    expecting_value = False
+                    line = line[include.end():]
+                    continue
                 token = re.match(r'''"(?:\\.|[^"\\])*"|'[^']*' ''', line, re.VERBOSE)
                 if not token:
                     raise ValueError(f'Invalid dependency array in {filepath}')
@@ -443,6 +470,24 @@ def parse_pyproject_toml(filepath: Path) -> List[Tuple[str, str, str]]:
                 line = line[token.end():]
         if in_deps:
             raise ValueError(f'Unterminated dependency array in {filepath}')
+        visited = set()
+        visiting = set()
+
+        def visit_group(name: str) -> None:
+            if name in visiting:
+                raise ValueError(f'Cyclic dependency group include in {filepath}')
+            if name in visited:
+                return
+            if name not in groups:
+                raise ValueError(f'Missing dependency group in {filepath}')
+            visiting.add(name)
+            for included in groups[name]:
+                visit_group(included)
+            visiting.remove(name)
+            visited.add(name)
+
+        for name in groups:
+            visit_group(name)
     except (OSError, UnicodeError) as exc:
         raise ValueError(f'Cannot read {filepath}: {exc}') from exc
     return deps
