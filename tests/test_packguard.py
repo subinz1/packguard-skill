@@ -189,6 +189,23 @@ class TestPackGuard(unittest.TestCase):
             result = audit_directory(directory, offline=True, scan_code=False)
             self.assertFalse(result['passed'])
 
+    def test_malformed_pyproject_dependency_arrays_fail_the_audit(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'pyproject.toml'
+            for declaration in (
+                'dependencies = ["requests"',
+                'dependencies = ["requests]',
+                'dependencies = ["requests" "numpy"]',
+                'dependencies = [42]',
+                'dependencies = "requests"',
+            ):
+                with self.subTest(declaration=declaration):
+                    source.write_text('[project]\n' + declaration + '\n')
+                    result = audit_directory(directory, offline=True, scan_code=False)
+                    self.assertFalse(result['passed'])
+                    self.assertEqual(len(result['errors']), 1)
+
     def test_pyproject_comments_are_not_treated_as_dependencies(self):
         import tempfile
         with tempfile.TemporaryDirectory() as directory:

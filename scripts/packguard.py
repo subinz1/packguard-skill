@@ -392,6 +392,7 @@ def parse_pyproject_toml(filepath: Path) -> List[Tuple[str, str, str]]:
             content = f.read()
         in_deps = False
         section = ''
+        expecting_value = True
         for line in content.splitlines():
             line = without_comment(line).strip()
             if not in_deps:
@@ -402,19 +403,46 @@ def parse_pyproject_toml(filepath: Path) -> List[Tuple[str, str, str]]:
                 key = (r'(?:[A-Za-z0-9_-]+|"[^"]+"|\'[^\']+\')'
                        if section == 'project.optional-dependencies'
                        else r'(?:dependencies|dev-dependencies|optional-dependencies)')
-                start = re.match(r'^' + key + r'\s*=\s*\[', line)
+                start = re.match(r'^' + key + r'\s*=\s*', line)
                 if not start:
                     continue
-                in_deps = True
                 line = line[start.end():]
-            if in_deps:
-                for match in re.finditer(r'["\']([a-zA-Z0-9_\-\.]+)([^"\']*)["\']', line):
-                    if re.search(r'\s@\s', match.group(2)):
-                        raise ValueError(f'Unsupported direct dependency in {filepath}')
-                    deps.append((match.group(1), match.group(2), 'pyproject.toml'))
-                outside_strings = re.sub(r'''"(?:\\.|[^"\\])*"|'[^']*' ''', '', line, flags=re.VERBOSE)
-                if ']' in outside_strings.split('#', 1)[0]:
+                if not line.startswith('['):
+                    raise ValueError(f'Unsupported dependency declaration in {filepath}')
+                in_deps = True
+                expecting_value = True
+                line = line[1:]
+            while in_deps and line.strip():
+                line = line.lstrip()
+                if line.startswith(']'):
                     in_deps = False
+                    if line[1:].strip():
+                        raise ValueError(f'Invalid dependency array in {filepath}')
+                    break
+                if not expecting_value:
+                    if not line.startswith(','):
+                        raise ValueError(f'Invalid dependency array in {filepath}')
+                    expecting_value = True
+                    line = line[1:]
+                    continue
+                token = re.match(r'''"(?:\\.|[^"\\])*"|'[^']*' ''', line, re.VERBOSE)
+                if not token:
+                    raise ValueError(f'Invalid dependency array in {filepath}')
+                raw = token.group()
+                try:
+                    requirement = json.loads(raw) if raw.startswith('"') else raw[1:-1]
+                except ValueError as exc:
+                    raise ValueError(f'Invalid dependency string in {filepath}') from exc
+                match = re.match(r'^([a-zA-Z0-9_\-\.]+)(.*)$', requirement)
+                if not match:
+                    raise ValueError(f'Invalid dependency string in {filepath}')
+                if re.search(r'\s@\s', match.group(2)):
+                    raise ValueError(f'Unsupported direct dependency in {filepath}')
+                deps.append((match.group(1), match.group(2), 'pyproject.toml'))
+                expecting_value = False
+                line = line[token.end():]
+        if in_deps:
+            raise ValueError(f'Unterminated dependency array in {filepath}')
     except (OSError, UnicodeError) as exc:
         raise ValueError(f'Cannot read {filepath}: {exc}') from exc
     return deps
