@@ -297,6 +297,12 @@ def parse_package_json(filepath: Path) -> List[Tuple[str, str, str]]:
             if not isinstance(group, dict):
                 raise ValueError(f'{dtype} must contain an object')
             for pkg, ver in group.items():
+                if not isinstance(ver, str):
+                    raise ValueError(f'{dtype}.{pkg} must be a string')
+                if (ver.startswith(('file:', 'link:', 'workspace:', 'git', 'http:', 'https:',
+                                    'github:', 'gitlab:', 'bitbucket:', 'npm:'))
+                        or '/' in ver):
+                    raise ValueError(f'{dtype}.{pkg} uses an unsupported dependency source: {ver}')
                 deps.append((pkg, ver, dtype))
     except (OSError, UnicodeError, ValueError) as exc:
         raise ValueError(f'Cannot read {filepath}: {exc}') from exc

@@ -126,6 +126,19 @@ class TestPackGuard(unittest.TestCase):
                     self.assertFalse(result['passed'])
                     self.assertIn('Unsupported direct dependency', result['errors'][0]['details'])
 
+    def test_non_registry_npm_sources_do_not_pass_audit(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / 'package.json'
+            for version in ('file:../local', 'workspace:*', 'git+https://example.invalid/repo',
+                            'github:owner/repo', 'npm:other-package@1.0.0', 42):
+                with self.subTest(version=version):
+                    manifest.write_text(json.dumps({'dependencies': {'react': version}}))
+                    result = audit_directory(directory, offline=True, scan_code=False)
+                    self.assertFalse(result['passed'])
+                    self.assertEqual(result['errors'][0]['source'], 'package.json')
+
     def test_parse_pyproject_inline_and_multiline_dependencies(self):
         import tempfile
         with tempfile.TemporaryDirectory() as directory:
