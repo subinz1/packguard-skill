@@ -88,6 +88,8 @@ POPULAR_NPM = {
     'vite', 'vitest', 'jest', 'esbuild', 'rollup', 'turbo', 'remix', 'zustand'
 }
 
+IGNORED_AUDIT_DIRS = {'node_modules', '.git', '.venv', 'venv', 'dist', 'out', 'build'}
+
 def levenshtein_distance(s1: str, s2: str) -> int:
     """Compute standard Levenshtein distance between two strings."""
     if len(s1) < len(s2):
@@ -460,6 +462,9 @@ def audit_directory(root_dir: str, offline: bool = False, scan_code: bool = True
 
     checked_pkgs = set()
 
+    def ignored(path: Path) -> bool:
+        return any(part in IGNORED_AUDIT_DIRS for part in path.relative_to(root).parts[:-1])
+
     def process_pkg(pkg_name: str, eco: str, source_file: str, lineno: Optional[int] = None, *, manifest: bool = False):
         key = f"{eco}:{pkg_name}"
         if key in checked_pkgs:
@@ -492,24 +497,24 @@ def audit_directory(root_dir: str, offline: bool = False, scan_code: bool = True
 
     # 1. Scan package.json
     for pjson in root.glob('**/package.json'):
-        if 'node_modules' in pjson.parts or '.git' in pjson.parts: continue
+        if ignored(pjson): continue
         process_manifest(pjson, parse_package_json, 'npm')
 
     # 2. Scan requirements.txt
     for req in root.glob('**/requirements*.txt'):
-        if '.venv' in req.parts or 'venv' in req.parts or '.git' in req.parts: continue
+        if ignored(req): continue
         process_manifest(req, parse_requirements_txt, 'pypi')
 
     # 3. Scan pyproject.toml
     for pyproj in root.glob('**/pyproject.toml'):
-        if '.git' in pyproj.parts: continue
+        if ignored(pyproj): continue
         process_manifest(pyproj, parse_pyproject_toml, 'pypi')
 
     # 4. Scan source code imports if requested
     if scan_code:
         for ext in ['*.py', '*.ts', '*.tsx', '*.js', '*.jsx', '*.mjs', '*.cjs']:
             for src_file in root.glob(f'**/{ext}'):
-                if any(x in src_file.parts for x in ['node_modules', '.git', '.venv', 'venv', 'dist', 'out']):
+                if ignored(src_file):
                     continue
                 source = str(src_file.relative_to(root))
                 try:

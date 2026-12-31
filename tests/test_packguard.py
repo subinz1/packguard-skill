@@ -359,6 +359,23 @@ class TestPackGuard(unittest.TestCase):
             self.assertEqual(result['errors'][0]['source'], 'package.json')
             self.assertEqual(result['verified'], 1)
 
+    def test_generated_and_environment_directories_are_ignored_for_all_scans(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'requirements.txt').write_text('requests\n')
+            for name in ('node_modules', '.venv', 'venv', 'build', 'dist', 'out'):
+                generated = root / name
+                generated.mkdir()
+                (generated / 'package.json').write_text('{invalid json')
+                (generated / 'requirements.txt').write_text('-r missing.txt\n')
+                (generated / 'pyproject.toml').write_text('dependencies = ["unknown-generated-xyz"]\n')
+                (generated / 'broken.py').write_text('def invalid(:\n')
+            with patch('packguard.cache.get', return_value=None):
+                result = audit_directory(directory, offline=True)
+            self.assertTrue(result['passed'])
+            self.assertEqual([item['package'] for item in result['findings']], ['requests'])
+
     def test_unreadable_source_does_not_produce_a_clean_audit(self):
         import tempfile
         with tempfile.TemporaryDirectory() as directory:
