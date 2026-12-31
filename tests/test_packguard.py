@@ -114,6 +114,18 @@ class TestPackGuard(unittest.TestCase):
                     self.assertFalse(result['passed'])
                     self.assertEqual(len(result['errors']), 1)
 
+    def test_direct_and_editable_requirements_are_not_reported_as_verified(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            requirements = Path(directory) / 'requirements.txt'
+            for dependency in ('-e ./local-project', 'git+https://example.invalid/repo',
+                               'requests @ https://example.invalid/requests.whl'):
+                with self.subTest(dependency=dependency):
+                    requirements.write_text(dependency + '\n')
+                    result = audit_directory(directory, offline=True, scan_code=False)
+                    self.assertFalse(result['passed'])
+                    self.assertIn('Unsupported direct dependency', result['errors'][0]['details'])
+
     def test_parse_pyproject_inline_and_multiline_dependencies(self):
         import tempfile
         with tempfile.TemporaryDirectory() as directory:

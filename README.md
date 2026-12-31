@@ -78,6 +78,8 @@ parser handles basic dependency arrays rather than every TOML dependency form.
 Verify dependency coverage separately.
 Local `-r` requirements includes are followed recursively; missing, cyclic, or
 remote includes fail the audit instead of being silently ignored.
+Editable, local, and direct-URL requirements are reported as unsupported; a
+registry lookup cannot verify the contents of those sources.
 
 ---
 

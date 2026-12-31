@@ -339,6 +339,11 @@ def parse_requirements_txt(filepath: Path) -> List[Tuple[str, str, str]]:
                             raise ValueError(f'Unsupported requirements include in {path}: {line}')
                         visit(path.parent / include)
                         continue
+                    if (option in ('-e', '--editable') or option.startswith('--editable=')
+                            or (option.startswith('-e') and not option.startswith('--'))
+                            or re.search(r'\s@\s', line)
+                            or option.startswith(('http://', 'https://', 'git+', 'file:', './', '../', '/'))):
+                        raise ValueError(f'Unsupported direct dependency in {path}: {line}')
                     if line.startswith('-'):
                         continue
                     match = re.match(r'^([a-zA-Z0-9_\-\.]+)(.*)$', line)
