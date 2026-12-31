@@ -177,6 +177,18 @@ class TestPackGuard(unittest.TestCase):
             names = [item[0] for item in parse_pyproject_toml(source)]
             self.assertEqual(names, ['requests', 'fastapi', 'pytest', 'numpy'])
 
+    def test_pyproject_optional_dependency_groups_are_audited(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'pyproject.toml'
+            source.write_text('[project.optional-dependencies]\n'
+                              'test = ["unknown-example-package-xyz"]\n'
+                              '"build-docs" = ["requests>=2"]\n')
+            names = [item[0] for item in parse_pyproject_toml(source)]
+            self.assertEqual(names, ['unknown-example-package-xyz', 'requests'])
+            result = audit_directory(directory, offline=True, scan_code=False)
+            self.assertFalse(result['passed'])
+
     def test_pyproject_comments_are_not_treated_as_dependencies(self):
         import tempfile
         with tempfile.TemporaryDirectory() as directory:

@@ -391,10 +391,18 @@ def parse_pyproject_toml(filepath: Path) -> List[Tuple[str, str, str]]:
         with open(filepath, 'r', encoding='utf-8') as f:
             content = f.read()
         in_deps = False
+        section = ''
         for line in content.splitlines():
             line = without_comment(line).strip()
             if not in_deps:
-                start = re.match(r'^(?:dependencies|dev-dependencies|optional-dependencies)\s*=\s*\[', line)
+                header = re.fullmatch(r'\[([^\]]+)\]', line)
+                if header:
+                    section = header.group(1).strip()
+                    continue
+                key = (r'(?:[A-Za-z0-9_-]+|"[^"]+"|\'[^\']+\')'
+                       if section == 'project.optional-dependencies'
+                       else r'(?:dependencies|dev-dependencies|optional-dependencies)')
+                start = re.match(r'^' + key + r'\s*=\s*\[', line)
                 if not start:
                     continue
                 in_deps = True
