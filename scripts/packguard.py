@@ -4,6 +4,7 @@ PackGuard - Pre-flight package hallucination and slopsquatting registry verifier
 Audits npm and PyPI dependencies in AI-generated code before installation or execution.
 """
 
+import ast
 import os
 import sys
 import json
@@ -394,16 +395,21 @@ def scan_source_code_imports(filepath: Path) -> List[Tuple[str, str, int]]:
         raise ValueError(f'Cannot read {filepath}: {exc}') from exc
 
     if ext in ['.py']:
-        for i, line in enumerate(lines, 1):
-            m1 = re.match(r'^\s*import\s+([a-zA-Z0-9_\.]+)', line)
-            m2 = re.match(r'^\s*from\s+([a-zA-Z0-9_\.]+)\s+import', line)
-            pkg = None
-            if m1:
-                pkg = m1.group(1).split('.')[0]
-            elif m2:
-                pkg = m2.group(1).split('.')[0]
-            if pkg and pkg not in PYTHON_STDLIB:
-                imports.append((pkg, 'pypi', i))
+        try:
+            tree = ast.parse(''.join(lines), filename=str(filepath))
+        except SyntaxError as exc:
+            raise ValueError(f'Cannot parse {filepath}: {exc}') from exc
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                names = [node.module]
+            else:
+                continue
+            for name in names:
+                pkg = name.split('.')[0]
+                if pkg != '__future__' and pkg not in PYTHON_STDLIB:
+                    imports.append((pkg, 'pypi', node.lineno))
     elif ext in ['.js', '.jsx', '.ts', '.tsx', '.mjs']:
         for i, line in enumerate(lines, 1):
             m1 = re.search(r'''(?:import\s+.*?\s+from|require)\s*\(?['"](@?[a-zA-Z0-9_\-\.\/]+)['"]''', line)

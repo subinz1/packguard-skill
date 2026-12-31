@@ -165,6 +165,27 @@ class TestPackGuard(unittest.TestCase):
         finally:
             os.remove(ts_path)
 
+    def test_python_imports_cover_multiple_and_multiline_statements(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'example.py'
+            source.write_text('from __future__ import annotations\n'
+                              'import os, requests, fastapi as api\n'
+                              'from pydantic import (\n    BaseModel,\n)\n'
+                              'from .internal import helper\n'
+                              '# import not_a_real_dependency\n')
+            imports = scan_source_code_imports(source)
+            self.assertEqual({(name, line) for name, _, line in imports},
+                             {('requests', 2), ('fastapi', 2), ('pydantic', 3)})
+
+    def test_python_syntax_errors_fail_the_audit(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / 'broken.py').write_text('def invalid(:\n')
+            result = audit_directory(directory, offline=True)
+            self.assertFalse(result['passed'])
+            self.assertEqual(result['errors'][0]['source'], 'broken.py')
+
     def test_verified_manifest_audit(self):
         import tempfile, shutil
         # Create a temp directory with verified files
