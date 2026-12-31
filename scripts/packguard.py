@@ -384,6 +384,8 @@ def parse_pyproject_toml(filepath: Path) -> List[Tuple[str, str, str]]:
                 line = line[start.end():]
             if in_deps:
                 for match in re.finditer(r'["\']([a-zA-Z0-9_\-\.]+)([^"\']*)["\']', line):
+                    if re.search(r'\s@\s', match.group(2)):
+                        raise ValueError(f'Unsupported direct dependency in {filepath}')
                     deps.append((match.group(1), match.group(2), 'pyproject.toml'))
                 outside_strings = re.sub(r'''"(?:\\.|[^"\\])*"|'[^']*' ''', '', line, flags=re.VERBOSE)
                 if ']' in outside_strings.split('#', 1)[0]:

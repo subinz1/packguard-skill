@@ -126,6 +126,15 @@ class TestPackGuard(unittest.TestCase):
                     self.assertFalse(result['passed'])
                     self.assertIn('Unsupported direct dependency', result['errors'][0]['details'])
 
+    def test_pyproject_direct_urls_are_not_reported_as_registry_packages(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'pyproject.toml'
+            source.write_text('[project]\ndependencies = ["requests @ https://example.invalid/package.whl"]\n')
+            result = audit_directory(directory, offline=True, scan_code=False)
+            self.assertFalse(result['passed'])
+            self.assertIn('Unsupported direct dependency', result['errors'][0]['details'])
+
     def test_non_registry_npm_sources_do_not_pass_audit(self):
         import json
         import tempfile
