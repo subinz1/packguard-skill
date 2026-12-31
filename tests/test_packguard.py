@@ -322,6 +322,17 @@ class TestPackGuard(unittest.TestCase):
                 main()
         self.assertEqual(result.exception.code, 1)
 
+    def test_explicit_package_check_fails_for_verified_typosquat_candidates(self):
+        import io
+        from contextlib import redirect_stdout
+        from packguard import main
+        finding = {'status': 'VERIFIED', 'exists': True, 'typosquat_target': 'react'}
+        with patch.object(sys, 'argv', ['packguard', 'check', 'reaact', '--npm']), \
+             patch('packguard.verify_npm', return_value=finding), redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit) as result:
+                main()
+        self.assertEqual(result.exception.code, 1)
+
     def test_registry_error_does_not_verify_popular_packages(self):
         import urllib.error
         with patch('packguard.cache.get', return_value=None), \

@@ -647,7 +647,7 @@ def main():
         verify = verify_npm if eco == "npm" else verify_pypi
         res = verify(args.package, args.offline, allow_stdlib=False)
         print(json.dumps(res, indent=2))
-        sys.exit(0 if res.get('exists') else 1)
+        sys.exit(0 if res.get('exists') and not res.get('typosquat_target') else 1)
 
     # Default to audit
     target_path = getattr(args, 'path', '.') or '.'
